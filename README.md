@@ -2,7 +2,7 @@
 
 `target-mysql` is a MySQL-focused Singer target, crafted with the [Meltano Target SDK](https://sdk.meltano.com).
 
-This repository is the [atomic-reach](https://github.com/atomic-reach/target-mysql) fork of [thkwag/target-mysql](https://github.com/thkwag/target-mysql), adding native SSL and SSH-tunnel configuration, a pure-Python default driver, configurable VARCHAR length, and a friendlier error for InnoDB's 3072-byte key-length limit. See [What's new in 0.2.0](#whats-new-in-020) below.
+This repository is the [atomic-reach](https://github.com/atomic-reach/target-mysql) fork of [thkwag/target-mysql](https://github.com/thkwag/target-mysql), adding native SSL and SSH-tunnel configuration, a pure-Python default driver, configurable VARCHAR length, and a friendlier error for InnoDB's 3072-byte key-length limit. See [What's new in 0.3.0](#whats-new-in-030) below.
 
 English | [한국어](./docs/README_ko.md)
 
@@ -18,7 +18,7 @@ pip install thk-target-mysql
 Install the atomic-reach fork directly from this repo:
 
 ```bash
-pipx install git+https://github.com/atomic-reach/target-mysql.git@v0.2.0
+pipx install git+https://github.com/atomic-reach/target-mysql.git@v0.3.0
 ```
 
 Or pin to a specific commit / branch in your `meltano.yml`:
@@ -28,26 +28,14 @@ plugins:
   loaders:
     - name: target-mysql
       variant: thkwag
-      pip_url: git+https://github.com/atomic-reach/target-mysql.git@v0.2.0 'setuptools<80'
-      # Python 3.11 — see Python compatibility note below.
-      python: "3.11"
+      pip_url: git+https://github.com/atomic-reach/target-mysql.git@v0.3.0
       config:
         sqlalchemy_url: ${TARGET_MYSQL_SQLALCHEMY_URL}
 ```
 
 ### Python compatibility
 
-`pyproject.toml` declares `python = ">=3.8.1,<3.14"`, but at runtime the loader pulls in Singer SDK 0.30, which still pins `pendulum ^2.1`. `pendulum 2.1.2` has no pre-built wheel for Python 3.12+ and fails to build from source on those versions. **In practice the loader needs a Python 3.11 venv** until Singer SDK ships with `pendulum 3.x` support.
-
-### `pkg_resources` / `setuptools < 80`
-
-Singer SDK 0.30 (via `PyFilesystem`'s `fs` dependency) still imports `pkg_resources`, which was **removed from `setuptools >= 80`**. If your install environment ships modern setuptools, bundle an older one into the loader's venv:
-
-```bash
-pip install thk-target-mysql 'setuptools<80'
-```
-
-Without this, `target-mysql --help` and `meltano invoke target-mysql` crash with `ModuleNotFoundError: No module named 'pkg_resources'` before the plugin can even read its config.
+Supports Python **3.10 → 3.13** (`pyproject.toml`: `python = ">=3.10,<3.14"`). The `>=3.10` floor matches Singer SDK 0.42's own minimum. Earlier 0.2.x releases of this fork pinned to Python 3.11 because Singer SDK 0.30 still pulled in `pendulum 2.x`, which has no Python 3.12+ wheel — that constraint was lifted in Singer SDK 0.40.0 (Sep 2024) and this release uses 0.42+ so the venv runs cleanly on 3.12 and 3.13 without workarounds.
 
 ## Configuration
 
@@ -142,16 +130,32 @@ tap-exchangeratesapi | target-mysql --config config.json
 
 `config.json` contains `target-mysql` settings.
 
+## What's new in 0.3.0
+
+The atomic-reach fork's 0.3.0 release upgrades the Singer SDK floor and drops
+the previous Python 3.11 venv requirement:
+
+- **Singer SDK floor bumped to `^0.42.0`** (was `^0.30.0`). Singer SDK 0.40.0
+  removed the `pendulum 2.x` dependency that had no Python 3.12 wheel and
+  forced earlier 0.2.x users into a Python 3.11 venv; 0.42.0 added official
+  Python 3.13 support. The `'setuptools<80'` workaround that older versions
+  needed (because `PyFilesystem2` imported `pkg_resources`) is also no
+  longer required — Singer SDK now uses `fsspec` + `universal-pathlib`.
+- **Python floor raised to 3.10** in `pyproject.toml` (was `>=3.8.1`) to
+  match Singer SDK 0.42's own minimum.
+- **SQLAlchemy 2.x compatible.** Singer SDK 0.42 requires `sqlalchemy>=2`;
+  production code paths were already 2.0-compatible and the test suite was
+  migrated off the removed `Engine.execute()` API.
+
 ## What's new in 0.2.0
 
-The atomic-reach fork's 0.2.0 release adds:
+The atomic-reach fork's 0.2.0 release added:
 
 - **PyMySQL as the default driver.** `driver_name` defaults to `mysql+pymysql` so no system libmysqlclient / pkg-config is required to install the loader. The `mysqlclient` C-extension remains supported and is faster — install it explicitly and set `driver_name=mysql` if you want it.
 - **Native SSL config.** `ssl_mode`, `ssl_ca`, `ssl_cert`, `ssl_key`, `ssl_cipher` are first-class options. Inline PEM content is accepted (handy when certs come from a secret store like Vault). Previously SSL had to be tunnelled through `sqlalchemy_url` query params.
 - **Native SSH tunnel.** `ssh_tunnel.enable` + host/port/username + key/password authentication. Mirrors `MeltanoLabs/tap-mysql`'s shape so source/destination configs can share the same secrets model. Previously the loader had no SSH support.
 - **Configurable VARCHAR length** via `default_string_length` (default `255`, was hard-coded to `1000`). Fixes `(1071, 'Specified key was too long')` for auto-PK'd tables on default MySQL 8 / utf8mb4 installs.
 - **Friendlier 1071 error message** pointing operators at the `default_string_length` knob (and at the charset they may want to switch to).
-- **Wider Python support** in `pyproject.toml` (`>=3.8.1,<3.14`). At runtime you'll still need Python 3.11 until Singer SDK 0.30's `pendulum 2.x` pin is lifted — see [Python compatibility](#python-compatibility).
 - **`sshtunnel ^0.4.0`** added as a runtime dependency.
 
 The CLI / Singer protocol surface is unchanged — existing configs continue to work; all new fields are optional and default to the previous behaviour. `driver_name`'s default did change from `mysql` to `mysql+pymysql`; pin it back to `mysql` explicitly if you depend on the C extension.

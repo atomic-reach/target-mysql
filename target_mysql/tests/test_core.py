@@ -10,7 +10,7 @@ import pytest
 import sqlalchemy
 from jsonschema.exceptions import ValidationError
 from singer_sdk.exceptions import RecordsWithoutSchemaException, MissingKeyPropertiesError
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 
 from target_mysql.target import TargetMySQL
 
@@ -68,26 +68,35 @@ def get_engine():
 
 def get_row_count(table_name):
     engine = get_engine()
-    rowcount = engine.execute(f"SELECT COUNT(*) FROM {table_name}").fetchone()[0]
+    # SQLAlchemy 2.x removed Engine.execute(); textual SQL must go through
+    # a Connection and be wrapped in text().
+    with engine.connect() as conn:
+        rowcount = conn.execute(
+            text(f"SELECT COUNT(*) FROM {table_name}")
+        ).fetchone()[0]
     return rowcount
 
 
 def get_table_cols(table_name):
     engine = get_engine()
-    q = f"""
+    q = text(f"""
     SELECT COLUMN_NAME
     FROM INFORMATION_SCHEMA.COLUMNS
     WHERE TABLE_SCHEMA='{config_data["database"]}'
     AND TABLE_NAME='{table_name}'
     ORDER BY ORDINAL_POSITION;
-    """
-    columns = [col[0] for col in engine.execute(q).fetchall()]
+    """)
+    with engine.connect() as conn:
+        columns = [col[0] for col in conn.execute(q).fetchall()]
     return columns
 
 
 def drop_table(table_name):
     engine = get_engine()
-    engine.execute(f"DROP TABLE if exists {table_name}")
+    # DDL must commit explicitly in SQLAlchemy 2.x — `begin()` auto-commits
+    # at the end of the block.
+    with engine.begin() as conn:
+        conn.execute(text(f"DROP TABLE if exists {table_name}"))
 
 
 # this test should throw an exception
