@@ -495,7 +495,8 @@ class MySQLConnector(SQLConnector):
             alter_sql = f"""ALTER TABLE {str(full_table_name)}
                 ADD COLUMN {str(create_column_clause)} """
             self.logger.info("Altering with SQL: %s", alter_sql)
-            self.connection.execute(alter_sql)
+            # SQLAlchemy 2.x requires textual SQL to be wrapped in text().
+            self.connection.execute(sqlalchemy.text(alter_sql))
         except Exception as e:
             raise RuntimeError(
                 f"Could not create column '{create_column_clause}' "
@@ -715,7 +716,8 @@ class MySQLConnector(SQLConnector):
                 alter_sql = f"""ALTER TABLE {str(full_table_name)}
                     MODIFY {str(column_name)} {str(compatible_sql_type)}"""
                 self.logger.info("Altering with SQL: %s", alter_sql)
-                self.connection.execute(alter_sql)
+                # SQLAlchemy 2.x requires textual SQL to be wrapped in text().
+                self.connection.execute(sqlalchemy.text(alter_sql))
             except Exception as e:
                 raise RuntimeError(
                     f"Could not convert column '{full_table_name}.{column_name}' "
@@ -924,7 +926,11 @@ class MySQLSink(SQLSink):
             insert_records.append(insert_record)
 
         self.connection.execute(insert_sql, insert_records)
-        self.connection.execute("COMMIT")
+        # SQLAlchemy 2.x removed implicit autocommit and rejects raw "COMMIT"
+        # via Connection.execute (ObjectNotExecutableError). The 1.x pattern
+        # `self.connection.execute("COMMIT")` is replaced by the explicit
+        # `commit()` method on the Connection.
+        self.connection.commit()
 
         if isinstance(records, list):
             self.inserted_records += len(records)
