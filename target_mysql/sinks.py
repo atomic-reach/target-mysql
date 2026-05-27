@@ -495,7 +495,8 @@ class MySQLConnector(SQLConnector):
             alter_sql = f"""ALTER TABLE {str(full_table_name)}
                 ADD COLUMN {str(create_column_clause)} """
             self.logger.info("Altering with SQL: %s", alter_sql)
-            self.connection.execute(alter_sql)
+            # SQLAlchemy 2.x requires textual SQL to be wrapped in text().
+            self.connection.execute(sqlalchemy.text(alter_sql))
         except Exception as e:
             raise RuntimeError(
                 f"Could not create column '{create_column_clause}' "
@@ -715,7 +716,8 @@ class MySQLConnector(SQLConnector):
                 alter_sql = f"""ALTER TABLE {str(full_table_name)}
                     MODIFY {str(column_name)} {str(compatible_sql_type)}"""
                 self.logger.info("Altering with SQL: %s", alter_sql)
-                self.connection.execute(alter_sql)
+                # SQLAlchemy 2.x requires textual SQL to be wrapped in text().
+                self.connection.execute(sqlalchemy.text(alter_sql))
             except Exception as e:
                 raise RuntimeError(
                     f"Could not convert column '{full_table_name}.{column_name}' "
@@ -923,8 +925,20 @@ class MySQLSink(SQLSink):
                 insert_record[column.name] = val
             insert_records.append(insert_record)
 
-        self.connection.execute(insert_sql, insert_records)
-        self.connection.execute("COMMIT")
+        # Singer SDK 0.40+ exposes `connection` as a @property that returns
+        # a FRESH SQLAlchemy Connection on every access. Calling
+        # `self.connection.execute(...)` followed by `self.connection.commit()`
+        # therefore hits two *different* connections — the insert's autobegun
+        # transaction on connection A is rolled back when A goes out of
+        # scope, and `commit()` on connection B is a no-op against an empty
+        # transaction. Net effect: silent data loss (0 rows persisted).
+        #
+        # Bind the property to a local once, wrap the insert in an explicit
+        # transaction context, and let the context manager commit on success
+        # / roll back on exception. The Connection itself is also a context
+        # manager and closes cleanly on exit.
+        with self.connection as conn, conn.begin():
+            conn.execute(insert_sql, insert_records)
 
         if isinstance(records, list):
             self.inserted_records += len(records)
