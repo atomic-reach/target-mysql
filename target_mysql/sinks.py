@@ -925,12 +925,20 @@ class MySQLSink(SQLSink):
                 insert_record[column.name] = val
             insert_records.append(insert_record)
 
-        self.connection.execute(insert_sql, insert_records)
-        # SQLAlchemy 2.x removed implicit autocommit and rejects raw "COMMIT"
-        # via Connection.execute (ObjectNotExecutableError). The 1.x pattern
-        # `self.connection.execute("COMMIT")` is replaced by the explicit
-        # `commit()` method on the Connection.
-        self.connection.commit()
+        # Singer SDK 0.40+ exposes `connection` as a @property that returns
+        # a FRESH SQLAlchemy Connection on every access. Calling
+        # `self.connection.execute(...)` followed by `self.connection.commit()`
+        # therefore hits two *different* connections — the insert's autobegun
+        # transaction on connection A is rolled back when A goes out of
+        # scope, and `commit()` on connection B is a no-op against an empty
+        # transaction. Net effect: silent data loss (0 rows persisted).
+        #
+        # Bind the property to a local once, wrap the insert in an explicit
+        # transaction context, and let the context manager commit on success
+        # / roll back on exception. The Connection itself is also a context
+        # manager and closes cleanly on exit.
+        with self.connection as conn, conn.begin():
+            conn.execute(insert_sql, insert_records)
 
         if isinstance(records, list):
             self.inserted_records += len(records)
