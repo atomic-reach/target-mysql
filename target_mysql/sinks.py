@@ -897,8 +897,14 @@ class MySQLSink(SQLSink):
         )
         if self.key_properties:
             join_keys = [self.conform_name(key, "column") for key in self.key_properties]
+            # A record for a key that's already there replaces the row's
+            # values: every column but the key is updated. (Updating only the
+            # key left a changed record's old values in place.) A schema of
+            # keys alone has nothing else to update: the key is set to itself.
+            names = [column.name for column in self.column_representation(schema)]
+            updated = [name for name in names if name not in join_keys] or join_keys
             upsert_on_condition = ", ".join(
-                [f"{key}=VALUES({key})" for key in join_keys]
+                [f"`{name}`=VALUES(`{name}`)" for name in updated]
             )
             insert_sql += f" ON DUPLICATE KEY UPDATE {upsert_on_condition}"
 
